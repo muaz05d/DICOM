@@ -4,6 +4,10 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+// GitHub Actions her derlemede -PappVersionCode=<çalıştırma no> verir.
+// Güncelleme butonu, yayınlanan sürümün numarasını bununla karşılaştırır.
+val ciVersionCode = (project.findProperty("appVersionCode") as String?)?.toIntOrNull() ?: 1
+
 android {
     namespace = "com.muaz.dicomconverter"
     compileSdk = 35
@@ -12,8 +16,19 @@ android {
         applicationId = "com.muaz.dicomconverter"
         minSdk = 29
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = ciVersionCode
+        versionName = "1.$ciVersionCode"
+    }
+
+    // Her CI derlemesi aynı anahtarla imzalanmalı; aksi halde telefon
+    // "güncelleme" olarak kabul etmez (imza uyuşmazlığı).
+    signingConfigs {
+        getByName("debug") {
+            storeFile = file("debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
     }
 
     buildTypes {

@@ -5,6 +5,9 @@ on:
     branches: [ "main" ]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -25,10 +28,23 @@ jobs:
           gradle-version: '8.9'
 
       - name: Build Debug APK
-        run: gradle assembleDebug
+        run: gradle assembleDebug -PappVersionCode=${{ github.run_number }}
+
+      - name: Prepare APK
+        run: cp app/build/outputs/apk/debug/app-debug.apk DicomConverter.apk
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: DicomConverter-APK
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: DicomConverter.apk
+
+      # Uygulamadaki "Güncelle" butonu en son yayını (release) buradan okur.
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: Sürüm ${{ github.run_number }}
+          body: ${{ github.event.head_commit.message }}
+          files: DicomConverter.apk
+          make_latest: true
