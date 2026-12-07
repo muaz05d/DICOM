@@ -107,12 +107,27 @@ suspend fun loadSavedImages(context: Context): List<SavedImage> = withContext(Di
 }
 
 @Composable
-private fun rememberThumbnail(uri: Uri, sizePx: Int): ImageBitmap? {
+fun rememberThumbnail(uri: Uri, sizePx: Int): ImageBitmap? {
     val context = LocalContext.current
     return produceState<ImageBitmap?>(initialValue = null, uri, sizePx) {
         value = withContext(Dispatchers.IO) {
             runCatching {
-                context.contentResolver.loadThumbnail(uri, Size(sizePx, sizePx), null).asImageBitmap()
+                if (uri.scheme == "file") {
+                    val source = ImageDecoder.createSource(java.io.File(uri.path!!))
+                    ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+                        decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                        val longest = maxOf(info.size.width, info.size.height)
+                        if (longest > sizePx) {
+                            val ratio = sizePx.toFloat() / longest
+                            decoder.setTargetSize(
+                                (info.size.width * ratio).roundToInt().coerceAtLeast(1),
+                                (info.size.height * ratio).roundToInt().coerceAtLeast(1)
+                            )
+                        }
+                    }.asImageBitmap()
+                } else {
+                    context.contentResolver.loadThumbnail(uri, Size(sizePx, sizePx), null).asImageBitmap()
+                }
             }.getOrNull()
         }
     }.value
@@ -139,83 +154,6 @@ private fun rememberFullImage(uri: Uri, maxSidePx: Int = 2048): ImageBitmap? {
             }.getOrNull()
         }
     }.value
-}
-
-@Composable
-fun GalleryScreen(
-    images: List<SavedImage>,
-    hasPermission: Boolean,
-    onRequestPermission: () -> Unit,
-    onOpen: (Int) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Column(modifier = modifier.fillMaxSize()) {
-        if (!hasPermission) {
-            Card(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(12.dp),
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.secondaryContainer
-                )
-            ) {
-                Column(modifier = Modifier.padding(12.dp)) {
-                    Text(
-                        "Eski dönüştürmelerin de görünmesi için fotoğraflara erişim izni ver.",
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                    TextButton(onClick = onRequestPermission) { Text("İzin Ver") }
-                }
-            }
-        }
-
-        if (images.isEmpty()) {
-            Box(
-                modifier = Modifier.fillMaxSize(),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    "Henüz dönüştürülmüş görüntü yok.",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        } else {
-            Text(
-                "${images.size} görüntü  •  Pictures/DicomConverter",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
-            )
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(3),
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(8.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                itemsIndexed(images, key = { _, img -> img.uri.toString() }) { index, img ->
-                    val thumb = rememberThumbnail(img.uri, 320)
-                    Box(
-                        modifier = Modifier
-                            .aspectRatio(1f)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(Color.Black)
-                            .clickable { onOpen(index) },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        if (thumb != null) {
-                            Image(
-                                bitmap = thumb,
-                                contentDescription = img.name,
-                                modifier = Modifier.fillMaxSize(),
-                                contentScale = ContentScale.Crop
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
 }
 
 /** Tam ekran görüntüleyici: yana kaydır, iki parmakla yakınlaştır, çift dokunarak büyüt/küçült. */

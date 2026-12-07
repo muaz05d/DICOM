@@ -6,6 +6,7 @@
 - Tek dosya veya toplu dönüştürme, PNG / JPG çıktı, JPG kalite ayarı
 - Çok kareli (multi-frame) DICOM için kare seçici, parlaklık/kontrast, negatif
 - **Galeri sekmesi:** dönüştürülen görüntüler (Pictures/DicomConverter) uygulamanın içinde listelenir; dokununca tam ekran açılır, yana kaydırarak gezilir, iki parmak / çift dokunuşla yakınlaştırılır
+- **Seçerek silme + Çöp Kutusu:** Galeri'de bir görüntüye basılı tutunca seçim modu açılır; seçilenler çöp kutusuna taşınır. Çöp Kutusu sekmesinden geri yüklenebilir, kalıcı silinebilir veya tamamen boşaltılabilir. Çöpteki öğeler 30 gün sonra kendiliğinden kalıcı silinir.
 - **Güncelle butonu** (sağ üst): GitHub'daki son sürümü kontrol eder, APK'yı indirir ve kurulum ekranını açar
 
 ## Güncelleme nasıl çalışır?
