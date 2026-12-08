@@ -32,15 +32,33 @@ data class DicomData(
     val rawPixelData: ByteArray?,
     val encapsulatedFrames: List<ByteArray>
 ) {
+    val isJpegLossless: Boolean
+        get() = transferSyntaxUid == TS_JPEG_LOSSLESS_57 ||
+                transferSyntaxUid == TS_JPEG_LOSSLESS_70
+
     val isGrayscaleAdjustable: Boolean
         get() = samplesPerPixel == 1 &&
-                (!isEncapsulated || transferSyntaxUid == TS_RLE_LOSSLESS)
+                (!isEncapsulated || transferSyntaxUid == TS_RLE_LOSSLESS || isJpegLossless)
 
     companion object {
         const val TS_IMPLICIT_LE = "1.2.840.10008.1.2"
         const val TS_EXPLICIT_LE = "1.2.840.10008.1.2.1"
         const val TS_EXPLICIT_BE = "1.2.840.10008.1.2.2"
         const val TS_RLE_LOSSLESS = "1.2.840.10008.1.2.5"
+        const val TS_JPEG_LOSSLESS_57 = "1.2.840.10008.1.2.4.57"
+        const val TS_JPEG_LOSSLESS_70 = "1.2.840.10008.1.2.4.70"
+
+        fun describeTransferSyntax(uid: String): String = when (uid) {
+            TS_IMPLICIT_LE -> "Uncompressed (Implicit LE)"
+            TS_EXPLICIT_LE -> "Uncompressed (Explicit LE)"
+            TS_EXPLICIT_BE -> "Uncompressed (Big Endian)"
+            TS_RLE_LOSSLESS -> "RLE Lossless"
+            "1.2.840.10008.1.2.4.50", "1.2.840.10008.1.2.4.51" -> "JPEG Baseline/Extended"
+            TS_JPEG_LOSSLESS_57, TS_JPEG_LOSSLESS_70 -> "JPEG Lossless"
+            "1.2.840.10008.1.2.4.80", "1.2.840.10008.1.2.4.81" -> "JPEG-LS"
+            "1.2.840.10008.1.2.4.90", "1.2.840.10008.1.2.4.91" -> "JPEG 2000"
+            else -> "Bilinmeyen ($uid)"
+        }
     }
 }
 
@@ -253,12 +271,15 @@ object DicomParser {
     ): Bitmap {
         val safeFrame = frameIndex.coerceIn(0, (dicom.numberOfFrames - 1).coerceAtLeast(0))
 
-        if (dicom.isEncapsulated && dicom.transferSyntaxUid != DicomData.TS_RLE_LOSSLESS) {
+        if (dicom.isEncapsulated &&
+            dicom.transferSyntaxUid != DicomData.TS_RLE_LOSSLESS &&
+            !dicom.isJpegLossless
+        ) {
             val frameData = dicom.encapsulatedFrames.getOrNull(safeFrame)
                 ?: throw IllegalStateException("Kare verisi bulunamadı.")
             val decoded = BitmapFactory.decodeByteArray(frameData, 0, frameData.size)
                 ?: throw UnsupportedOperationException(
-                    "Bu sıkıştırılmış DICOM biçimi henüz desteklenmiyor.\nTransfer Syntax UID: ${dicom.transferSyntaxUid}"
+                    "Desteklenmeyen sıkıştırma: ${DicomData.describeTransferSyntax(dicom.transferSyntaxUid)}\nUID: ${dicom.transferSyntaxUid}"
                 )
             return if (invert) invertBitmap(decoded) else decoded
         }
@@ -273,7 +294,7 @@ object DicomParser {
 
         if (dicom.samplesPerPixel == 3) {
             val isYbr = dicom.photometricInterpretation.startsWith("YBR")
-            if (dicom.planarConfiguration == 1) {
+            if (dicom.planarConfiguration == 1 && !dicom.isJpegLossless) {
                 for (i in 0 until pixelCount) {
                     val c0 = rawFrame.getOrElse(i) { 0 }.toInt() and 0xFF
                     val c1 = rawFrame.getOrElse(pixelCount + i) { 0 }.toInt() and 0xFF
@@ -339,6 +360,12 @@ object DicomParser {
             return decodeRleFrame(compressed, pixelCount, dicom.bitsAllocated, dicom.samplesPerPixel)
         }
 
+        if (dicom.isJpegLossless) {
+            val compressed = dicom.encapsulatedFrames.getOrNull(frameIndex)
+                ?: throw IllegalStateException("JPEG Lossless kare verisi bulunamadı.")
+            return JpegLosslessDecoder.decode(compressed, dicom.bitsAllocated)
+        }
+
         val raw = dicom.rawPixelData ?: throw IllegalStateException("Ham piksel verisi eksik.")
         val start = frameIndex * frameSize
         if (start >= raw.size) return raw
@@ -353,8 +380,10 @@ object DicomParser {
     ): DoubleArray {
         val out = DoubleArray(pixelCount)
         val is16Bit = dicom.bitsAllocated > 8
-        val isBe = dicom.isBigEndian && dicom.transferSyntaxUid != DicomData.TS_RLE_LOSSLESS
-        val shiftRight = (dicom.highBit + 1 - dicom.bitsStored).coerceAtLeast(0)
+        val isBe = dicom.isBigEndian &&
+                dicom.transferSyntaxUid != DicomData.TS_RLE_LOSSLESS &&
+                !dicom.isJpegLossless
+        val shiftRight = if (dicom.isJpegLossless) 0 else (dicom.highBit + 1 - dicom.bitsStored).coerceAtLeast(0)
         val mask = if (dicom.bitsStored >= 16) 0xFFFF else (1 shl dicom.bitsStored) - 1
         val signShift = (32 - dicom.bitsStored).coerceIn(0, 31)
 
@@ -412,8 +441,8 @@ object DicomParser {
             samplesPerPixel == 1 && bitsAllocated > 8 && numSegments >= 2 -> {
                 val out = ByteArray(pixelCount * 2)
                 for (i in 0 until pixelCount) {
-                    out[i * 2] = segments[1][i]     // Low byte (Little Endian)
-                    out[i * 2 + 1] = segments[0][i] // High byte
+                    out[i * 2] = segments[1][i]
+                    out[i * 2 + 1] = segments[0][i]
                 }
                 out
             }
@@ -451,7 +480,7 @@ object DicomParser {
                         out[outPos++] = value
                     }
                 }
-                else -> Unit // -128 no-op
+                else -> Unit
             }
         }
         return out
@@ -500,7 +529,7 @@ object DicomParser {
 
     private fun readEncapsulatedFragments(buf: ByteBuffer): List<ByteArray> {
         val fragments = mutableListOf<ByteArray>()
-        var isFirstItem = true // İlk öğe Basic Offset Table'dır
+        var isFirstItem = true
         while (buf.remaining() >= 8) {
             val g = readU16(buf)
             val e = readU16(buf)
